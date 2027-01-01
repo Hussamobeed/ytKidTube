@@ -208,3 +208,61 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
   <strong>Built with care for parents who want their kids safe online.</strong><br/>
   <sub>This is an independent project. Not affiliated with YouTube or Google.</sub>
 </p>
+
+---
+
+## Hussamobeed/ytKidTube fork
+
+This fork ([Hussamobeed/ytKidTube](https://github.com/Hussamobeed/ytKidTube))
+of SecFathy/KidTube adds:
+
+- **Reliable add-video**: video/Shorts links (including shared
+  `youtube.com/shorts/ID?si=…` links) are parsed locally, metadata comes
+  from YouTube's public oEmbed endpoint, and failures show the real reason
+  (invalid link, private/unavailable video, or no connection to YouTube)
+  instead of a generic error.
+- **In-app updates**: the app checks GitHub Releases of
+  `Hussamobeed/ytKidTube` on launch (at most every 12 hours) and from
+  Parent Dashboard → *Check for updates*, downloads the new APK with
+  progress, and hands it to the Android installer.
+- **CI builds**: `.github/workflows/build_apk.yml` analyzes, tests and
+  builds a release APK on every push to `main`; pushing a `v*` tag also
+  publishes a GitHub Release with `KidTube-v<version>.apk` attached.
+
+### Release signing
+
+Official builds are signed with a dedicated keystore that is **not** in
+this repo. CI reads it from four GitHub Actions secrets
+(Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+| --- | --- |
+| `KEYSTORE_BASE64` | Base64 of `kidtube-release.keystore` |
+| `KEYSTORE_PASSWORD` | Keystore password |
+| `KEY_ALIAS` | Key alias (`kidtube`) |
+| `KEY_PASSWORD` | Key password |
+
+Without these secrets CI still builds, but the APK is debug-signed and
+cannot update a release-signed install. For a local signed build, put the
+keystore in `android/` and create `android/key.properties` (git-ignored):
+
+```properties
+storeFile=../kidtube-release.keystore
+storePassword=<keystore password>
+keyAlias=kidtube
+keyPassword=<key password>
+```
+
+To publish an update: bump nothing by hand — just tag and push, e.g.
+`git tag v1.2.0 && git push origin v1.2.0`. The version name/code and the
+in-app version are derived from the tag.
+
+### Notes
+
+- **YouTube requires a VPN in mainland China.** Without one, adding
+  videos/channels and playback cannot reach YouTube; the app now says so
+  explicitly instead of failing silently.
+- **First install of this fork**: it uses the same application ID as the
+  original SecFathy build but a different signing key, so Android will
+  refuse to install it over the original. Uninstall the original app
+  first, then install this fork; later updates install in place.

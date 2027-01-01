@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/app_provider.dart';
+import '../utils/app_version.dart';
 import '../utils/constants.dart';
+import '../widgets/update_dialog.dart';
 import 'manage_videos_screen.dart';
 import 'manage_channels_screen.dart';
 import 'search_add_screen.dart';
@@ -138,6 +140,13 @@ class ParentDashboardScreen extends StatelessWidget {
                         builder: (context) => const ManageChannelsScreen()),
                   ),
                 ),
+                _buildActionTile(
+                  context,
+                  Icons.system_update_alt,
+                  'Check for updates',
+                  'Current version $appVersion',
+                  () => checkForUpdatesManually(context),
+                ),
               ],
             ),
           );
@@ -146,8 +155,7 @@ class ParentDashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildStatCard(
-      String label, String value, IconData icon, Color color,
+  Widget _buildStatCard(String label, String value, IconData icon, Color color,
       {VoidCallback? onTap}) {
     return Expanded(
       child: GestureDetector(
@@ -211,8 +219,8 @@ class ParentDashboardScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.ytDarkSurface,
-        title: const Text('Add Video',
-            style: TextStyle(color: AppColors.white)),
+        title:
+            const Text('Add Video', style: TextStyle(color: AppColors.white)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -240,22 +248,25 @@ class ParentDashboardScreen extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: AppColors.ytGrey)),
+            child:
+                const Text('Cancel', style: TextStyle(color: AppColors.ytGrey)),
           ),
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              final provider =
-                  Provider.of<AppProvider>(context, listen: false);
-              final video = await provider.addVideoByUrl(controller.text.trim());
+              final provider = Provider.of<AppProvider>(context, listen: false);
+              final video =
+                  await provider.addVideoByUrl(controller.text.trim());
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(video != null
                         ? 'Video added: ${video.title}'
-                        : 'Failed to add video. Check URL.'),
+                        : provider.lastError ??
+                            'Failed to add video. Check URL.'),
                     backgroundColor:
                         video != null ? Colors.green : AppColors.ytRed,
+                    duration: Duration(seconds: video != null ? 4 : 8),
                   ),
                 );
               }
@@ -274,8 +285,8 @@ class ParentDashboardScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.ytDarkSurface,
-        title: const Text('Add Channel',
-            style: TextStyle(color: AppColors.white)),
+        title:
+            const Text('Add Channel', style: TextStyle(color: AppColors.white)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -303,13 +314,13 @@ class ParentDashboardScreen extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: AppColors.ytGrey)),
+            child:
+                const Text('Cancel', style: TextStyle(color: AppColors.ytGrey)),
           ),
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              final provider =
-                  Provider.of<AppProvider>(context, listen: false);
+              final provider = Provider.of<AppProvider>(context, listen: false);
               final channel =
                   await provider.addChannelByUrl(controller.text.trim());
               if (context.mounted) {
@@ -317,9 +328,11 @@ class ParentDashboardScreen extends StatelessWidget {
                   SnackBar(
                     content: Text(channel != null
                         ? 'Channel added: ${channel.name}'
-                        : 'Failed to add channel. Check URL.'),
+                        : provider.lastError ??
+                            'Failed to add channel. Check URL.'),
                     backgroundColor:
                         channel != null ? Colors.green : AppColors.ytRed,
+                    duration: Duration(seconds: channel != null ? 4 : 8),
                   ),
                 );
               }
@@ -338,8 +351,8 @@ class ParentDashboardScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.ytDarkSurface,
-        title: const Text('Change PIN',
-            style: TextStyle(color: AppColors.white)),
+        title:
+            const Text('Change PIN', style: TextStyle(color: AppColors.white)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -370,7 +383,8 @@ class ParentDashboardScreen extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: AppColors.ytGrey)),
+            child:
+                const Text('Cancel', style: TextStyle(color: AppColors.ytGrey)),
           ),
           ElevatedButton(
             onPressed: () {

@@ -1,7 +1,7 @@
 name: safe_tube
 description: A safe, YouTube-like video app for children with parental controls.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.6.1
@@ -11,7 +11,7 @@ dependencies:
     sdk: flutter
   cupertino_icons: ^1.0.8
   youtube_player_flutter: ^9.1.1
-  youtube_explode_dart: ^2.3.8
+  youtube_explode_dart: ^3.1.0
   shared_preferences: ^2.3.3
   provider: ^6.1.2
   cached_network_image: ^3.4.1

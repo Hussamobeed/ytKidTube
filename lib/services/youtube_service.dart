@@ -1,8 +1,52 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
-import '../models/video_item.dart';
-import '../models/channel_item.dart';
+import 'dart:io';
+
 import 'package:uuid/uuid.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+
+import '../models/channel_item.dart';
+import '../models/video_item.dart';
+import '../utils/youtube_url_parser.dart';
+
+export '../utils/youtube_url_parser.dart'
+    show ParsedYouTubeVideo, parseYouTubeVideoId;
+
+/// Result of fetching a single video: either [video] or a plain-language
+/// [errorMessage] the parent can act on. Never both null.
+class VideoFetchResult {
+  final VideoItem? video;
+  final String? errorMessage;
+
+  const VideoFetchResult.success(this.video) : errorMessage = null;
+  const VideoFetchResult.failure(this.errorMessage) : video = null;
+
+  bool get isSuccess => video != null;
+}
+
+/// Result of fetching a channel: either [channel] or [errorMessage].
+class ChannelFetchResult {
+  final ChannelItem? channel;
+  final String? errorMessage;
+
+  const ChannelFetchResult.success(this.channel) : errorMessage = null;
+  const ChannelFetchResult.failure(this.errorMessage) : channel = null;
+
+  bool get isSuccess => channel != null;
+}
+
+const String _networkErrorMessage =
+    'Could not reach YouTube. Check your internet connection — '
+    'in mainland China YouTube only works with a VPN turned on.';
+
+class _OEmbedOutcome {
+  final Map<String, dynamic>? data;
+  final String? errorMessage;
+
+  const _OEmbedOutcome.success(this.data) : errorMessage = null;
+  const _OEmbedOutcome.failure(this.errorMessage) : data = null;
+}
 
 class YouTubeService {
   YoutubeExplode? _yt;
@@ -51,8 +95,11 @@ class YouTubeService {
     if (handle != null) {
       developer.log('Detected handle: $handle');
       try {
-        final channel = await yt.channels.getByHandle(handle);
-        developer.log('Resolved handle to channel: ${channel.title} (${channel.id})');
+        final channel = await yt.channels.getByHandle(handle).timeout(
+              const Duration(seconds: 20),
+            );
+        developer.log(
+            'Resolved handle to channel: ${channel.title} (${channel.id})');
         return channel;
       } catch (e) {
         developer.log('getByHandle failed for $handle: $e');
@@ -64,7 +111,9 @@ class YouTubeService {
       final channelId = ChannelId.parseChannelId(cleaned);
       if (channelId != null) {
         developer.log('Parsed channel ID: $channelId');
-        final channel = await yt.channels.get(channelId);
+        final channel = await yt.channels.get(channelId).timeout(
+              const Duration(seconds: 20),
+            );
         return channel;
       }
     } catch (e) {
@@ -81,7 +130,9 @@ class YouTubeService {
           .trim();
       if (username.isNotEmpty) {
         developer.log('Trying as username: $username');
-        final channel = await yt.channels.getByUsername(username);
+        final channel = await yt.channels.getByUsername(username).timeout(
+              const Duration(seconds: 20),
+            );
         return channel;
       }
     } catch (e) {
@@ -91,60 +142,146 @@ class YouTubeService {
     return null;
   }
 
-  Future<VideoItem?> getVideoInfo(String videoUrl) async {
+  /// Fetches basic metadata from YouTube's public oEmbed endpoint, which
+  /// needs no API key and keeps working even when youtube_explode_dart's
+  /// scraping breaks after a YouTube change.
+  Future<_OEmbedOutcome> _fetchOEmbed(String videoId) async {
+    final uri = Uri.https('www.youtube.com', '/oembed', {
+      'url': 'https://www.youtube.com/watch?v=$videoId',
+      'format': 'json',
+    });
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10)
+      ..userAgent = 'KidTube/1.1.0 (Android)';
     try {
-      developer.log('Fetching video info for: $videoUrl');
+      final request = await client.getUrl(uri).timeout(
+            const Duration(seconds: 15),
+          );
+      final response = await request.close().timeout(
+            const Duration(seconds: 15),
+          );
+      final body = await response.transform(utf8.decoder).join().timeout(
+            const Duration(seconds: 15),
+          );
 
-      String? vidId;
-      try {
-        vidId = VideoId.parseVideoId(videoUrl);
-      } catch (_) {}
-
-      if (vidId == null) {
-        final cleaned = videoUrl.trim();
-        if (cleaned.length == 11 && !cleaned.contains('/')) {
-          vidId = cleaned;
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(body);
+        if (decoded is Map<String, dynamic>) {
+          return _OEmbedOutcome.success(decoded);
         }
-        final uri = Uri.tryParse(cleaned);
-        if (uri != null) {
-          vidId ??= uri.queryParameters['v'];
-          if (uri.host.contains('youtu.be')) {
-            vidId ??= uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
-          }
-        }
+        return const _OEmbedOutcome.failure(
+            'YouTube returned unexpected data for this video. Try again.');
       }
-
-      if (vidId == null) {
-        developer.log('Failed to parse video ID from URL: $videoUrl');
-        return null;
+      if (response.statusCode == 401 ||
+          response.statusCode == 403 ||
+          response.statusCode == 404) {
+        return const _OEmbedOutcome.failure(
+            'This video is private, deleted, or not available. '
+            'Check that the link opens in the YouTube app.');
       }
-      developer.log('Parsed video ID: $vidId');
+      return _OEmbedOutcome.failure(
+          'YouTube could not load this video (error ${response.statusCode}). '
+          'Try again in a moment.');
+    } on SocketException {
+      return const _OEmbedOutcome.failure(_networkErrorMessage);
+    } on TimeoutException {
+      return const _OEmbedOutcome.failure(_networkErrorMessage);
+    } on HandshakeException {
+      return const _OEmbedOutcome.failure(_networkErrorMessage);
+    } on HttpException {
+      return const _OEmbedOutcome.failure(_networkErrorMessage);
+    } catch (e) {
+      developer.log('oEmbed fetch failed for $videoId: $e');
+      return const _OEmbedOutcome.failure(_networkErrorMessage);
+    } finally {
+      client.close(force: true);
+    }
+  }
 
-      final video = await yt.videos.get(VideoId(vidId));
-      developer.log('Got video: ${video.title}');
-      final duration = video.duration;
-      final isShort = duration != null && duration.inSeconds <= 60;
-
-      return VideoItem(
-        id: _uuid.v4(),
-        youtubeVideoId: video.id.value,
-        title: video.title,
-        channelName: video.author,
-        channelId: video.channelId.value,
-        thumbnailUrl: video.thumbnails.highResUrl,
-        channelAvatarUrl: '',
-        duration: _formatDuration(duration),
-        viewCount: _formatViewCount(video.engagement.viewCount),
-        publishedAt: video.uploadDate ?? DateTime.now(),
-        isShort: isShort,
-      );
-    } catch (e, stackTrace) {
-      developer.log('Error fetching video: $e', error: e, stackTrace: stackTrace);
+  /// Best-effort enrichment (duration, real channel ID, views, upload date)
+  /// via youtube_explode_dart. Returns null on any failure — the oEmbed
+  /// data alone is enough to add the video.
+  Future<Video?> _tryEnrich(String videoId) async {
+    try {
+      return await yt.videos.get(VideoId(videoId)).timeout(
+            const Duration(seconds: 10),
+          );
+    } catch (e) {
+      developer.log('Enrichment failed for $videoId (continuing): $e');
       return null;
     }
   }
 
-  Future<List<VideoItem>> getChannelVideos(String channelUrl, {int limit = 50}) async {
+  /// Fetches one video by URL/ID with a specific, user-facing error.
+  Future<VideoFetchResult> getVideoInfoResult(String videoUrl) async {
+    final parsed = parseYouTubeVideoId(videoUrl);
+    if (parsed == null) {
+      developer.log('Failed to parse video ID from URL: $videoUrl');
+      return const VideoFetchResult.failure(
+          'That does not look like a YouTube video or Shorts link. '
+          'Paste a link like youtube.com/watch?v=…, youtu.be/… '
+          'or youtube.com/shorts/…');
+    }
+    developer
+        .log('Parsed video ID: ${parsed.id} (short: ${parsed.isShortUrl})');
+
+    // Run oEmbed (primary) and explode enrichment (best effort) together.
+    final oEmbedFuture = _fetchOEmbed(parsed.id);
+    final enrichFuture = _tryEnrich(parsed.id);
+    final oEmbed = await oEmbedFuture;
+    final enriched = await enrichFuture;
+
+    if (oEmbed.data == null && enriched == null) {
+      return VideoFetchResult.failure(
+          oEmbed.errorMessage ?? _networkErrorMessage);
+    }
+
+    final data = oEmbed.data;
+    final duration = enriched?.duration;
+    final isShort =
+        parsed.isShortUrl || (duration != null && duration.inSeconds <= 60);
+
+    final title = (data?['title'] as String?)?.trim().isNotEmpty == true
+        ? data!['title'] as String
+        : (enriched?.title ?? 'Untitled video');
+    final channelName =
+        (data?['author_name'] as String?)?.trim().isNotEmpty == true
+            ? data!['author_name'] as String
+            : (enriched?.author ?? '');
+    // Real channel ID when enrichment worked; otherwise the author URL,
+    // which is still a stable string for the blocked-channel check.
+    final channelId =
+        enriched?.channelId.value ?? (data?['author_url'] as String? ?? '');
+    final thumbnailUrl =
+        (data?['thumbnail_url'] as String?)?.trim().isNotEmpty == true
+            ? data!['thumbnail_url'] as String
+            : 'https://i.ytimg.com/vi/${parsed.id}/hqdefault.jpg';
+
+    return VideoFetchResult.success(VideoItem(
+      id: _uuid.v4(),
+      youtubeVideoId: parsed.id,
+      title: title,
+      channelName: channelName,
+      channelId: channelId,
+      thumbnailUrl: thumbnailUrl,
+      channelAvatarUrl: '',
+      duration: _formatDuration(duration),
+      viewCount: enriched != null
+          ? _formatViewCount(enriched.engagement.viewCount)
+          : '0',
+      publishedAt: enriched?.uploadDate ?? DateTime.now(),
+      isShort: isShort,
+    ));
+  }
+
+  Future<VideoItem?> getVideoInfo(String videoUrl) async {
+    final result = await getVideoInfoResult(videoUrl);
+    return result.video;
+  }
+
+  Future<List<VideoItem>> getChannelVideos(String channelUrl,
+      {int limit = 50}) async {
+    final videos = <VideoItem>[];
     try {
       developer.log('Fetching channel videos for: $channelUrl');
 
@@ -154,9 +291,9 @@ class YouTubeService {
         return [];
       }
 
-      developer.log('Fetching uploads for channel: ${channel.title} (${channel.id})');
+      developer.log(
+          'Fetching uploads for channel: ${channel.title} (${channel.id})');
       final uploads = yt.channels.getUploads(channel.id);
-      final videos = <VideoItem>[];
 
       await for (final video in uploads) {
         if (videos.length >= limit) break;
@@ -180,63 +317,87 @@ class YouTubeService {
       developer.log('Fetched ${videos.length} channel videos');
       return videos;
     } catch (e, stackTrace) {
-      developer.log('Error fetching channel videos: $e', error: e, stackTrace: stackTrace);
-      return [];
+      developer.log('Error fetching channel videos: $e',
+          error: e, stackTrace: stackTrace);
+      // Return whatever was collected before the failure.
+      return videos;
     }
   }
 
-  Future<ChannelItem?> getChannelInfo(String channelUrl) async {
+  Future<ChannelFetchResult> getChannelInfoResult(String channelUrl) async {
+    final cleaned = channelUrl.trim();
+    final looksLikeChannel = cleaned.startsWith('@') ||
+        cleaned.contains('youtube.com/@') ||
+        cleaned.contains('youtube.com/channel/') ||
+        cleaned.contains('youtube.com/c/') ||
+        cleaned.contains('youtube.com/user/') ||
+        ChannelId.parseChannelId(cleaned) != null;
+    if (!looksLikeChannel) {
+      return const ChannelFetchResult.failure(
+          'That does not look like a YouTube channel link. '
+          'Paste a link like youtube.com/@channel.');
+    }
+
     try {
       developer.log('Fetching channel info for: $channelUrl');
-
       final channel = await _resolveChannel(channelUrl);
       if (channel == null) {
         developer.log('Could not resolve channel: $channelUrl');
-        return null;
+        return const ChannelFetchResult.failure(
+            'Could not load that channel. Check the link and your '
+            'connection — in mainland China YouTube only works with a '
+            'VPN turned on.');
       }
 
       developer.log('Got channel: ${channel.title}');
-      return ChannelItem(
+      return ChannelFetchResult.success(ChannelItem(
         id: _uuid.v4(),
         youtubeChannelId: channel.id.value,
         name: channel.title,
         avatarUrl: channel.logoUrl,
-        subscriberCount: '',
-      );
+        subscriberCount: channel.subscribersCount?.toString() ?? '',
+      ));
     } catch (e, stackTrace) {
-      developer.log('Error fetching channel: $e', error: e, stackTrace: stackTrace);
-      return null;
+      developer.log('Error fetching channel: $e',
+          error: e, stackTrace: stackTrace);
+      return const ChannelFetchResult.failure(_networkErrorMessage);
     }
+  }
+
+  Future<ChannelItem?> getChannelInfo(String channelUrl) async {
+    final result = await getChannelInfoResult(channelUrl);
+    return result.channel;
   }
 
   Future<List<VideoItem>> searchVideos(String query, {int limit = 20}) async {
     try {
       developer.log('Searching YouTube for: "$query"');
 
-      final searchList = await yt.search.search(query);
+      // youtube_explode_dart 3.x: search() returns a VideoSearchList of
+      // Video objects directly (older versions returned SearchVideo).
+      final searchList = await yt.search.search(query).timeout(
+            const Duration(seconds: 20),
+          );
       developer.log('Search returned ${searchList.length} results');
 
       final videos = <VideoItem>[];
-
       for (final result in searchList) {
         if (videos.length >= limit) break;
+        final duration = result.duration;
+        final isShort = duration != null && duration.inSeconds <= 60;
 
-        if (result is SearchVideo) {
-          final duration = result.duration;
-          final isShort = duration != null && duration.inSeconds <= 60;
-
-          videos.add(VideoItem(
-            id: _uuid.v4(),
-            youtubeVideoId: result.id.value,
-            title: result.title,
-            channelName: result.author,
-            channelId: result.channelId.value,
-            thumbnailUrl: result.thumbnails.highResUrl,
-            duration: _formatDuration(duration),
-            viewCount: _formatViewCount(result.engagement.viewCount),
-            isShort: isShort,
-          ));
-        }
+        videos.add(VideoItem(
+          id: _uuid.v4(),
+          youtubeVideoId: result.id.value,
+          title: result.title,
+          channelName: result.author,
+          channelId: result.channelId.value,
+          thumbnailUrl: result.thumbnails.highResUrl,
+          duration: _formatDuration(duration),
+          viewCount: _formatViewCount(result.engagement.viewCount),
+          publishedAt: result.uploadDate ?? DateTime.now(),
+          isShort: isShort,
+        ));
       }
 
       developer.log('Parsed ${videos.length} video results');
@@ -278,7 +439,7 @@ class YouTubeService {
       developer.log('Error searching: $e', error: e, stackTrace: stackTrace);
 
       // Fallback: try to get video directly if query looks like a URL
-      if (query.contains('youtube.com') || query.contains('youtu.be')) {
+      if (parseYouTubeVideoId(query) != null) {
         final video = await getVideoInfo(query);
         if (video != null) return [video];
       }

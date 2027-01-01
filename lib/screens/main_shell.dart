@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
+import '../widgets/update_dialog.dart';
 import 'home_screen.dart';
 import 'shorts_tab_screen.dart';
 import 'subscriptions_screen.dart';
@@ -15,6 +16,15 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _currentIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // Silent, throttled (12h) check for a newer GitHub release.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) maybeCheckForUpdateOnLaunch(context);
+    });
+  }
 
   final List<Widget> _screens = const [
     HomeScreen(),
@@ -157,7 +167,8 @@ class _MainShellState extends State<MainShell> {
                     border: Border.all(color: AppColors.ytGrey, width: 1.5),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.add, size: 22, color: AppColors.white),
+                  child:
+                      const Icon(Icons.add, size: 22, color: AppColors.white),
                 ),
                 label: '',
               ),

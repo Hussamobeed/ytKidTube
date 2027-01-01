@@ -15,6 +15,7 @@ class AppProvider extends ChangeNotifier {
   List<ChannelItem> _blockedChannels = [];
   bool _isLoading = false;
   bool _isParentMode = false;
+  String? _lastError;
   String _parentPin = '1234';
 
   List<VideoItem> get allVideos => _allVideos;
@@ -24,6 +25,10 @@ class AppProvider extends ChangeNotifier {
   List<ChannelItem> get blockedChannels => _blockedChannels;
   bool get isLoading => _isLoading;
   bool get isParentMode => _isParentMode;
+
+  /// Plain-language reason the last add-video/add-channel attempt failed,
+  /// or null when it succeeded. Shown in the parent dashboard snackbar.
+  String? get lastError => _lastError;
   String get parentPin => _parentPin;
 
   Future<void> init() async {
@@ -75,9 +80,11 @@ class AppProvider extends ChangeNotifier {
   // Video management
   Future<VideoItem?> addVideoByUrl(String url) async {
     _isLoading = true;
+    _lastError = null;
     notifyListeners();
 
-    final video = await _yt.getVideoInfo(url);
+    final result = await _yt.getVideoInfoResult(url);
+    final video = result.video;
     if (video != null) {
       final isBlocked = await _db.isChannelBlocked(video.channelId);
       if (!isBlocked) {
@@ -85,6 +92,10 @@ class AppProvider extends ChangeNotifier {
         await loadAllData();
         return video;
       }
+      _lastError = 'This video was not added because its channel '
+          '(${video.channelName}) is blocked.';
+    } else {
+      _lastError = result.errorMessage;
     }
 
     _isLoading = false;
@@ -100,9 +111,11 @@ class AppProvider extends ChangeNotifier {
   // Channel management
   Future<ChannelItem?> addChannelByUrl(String url) async {
     _isLoading = true;
+    _lastError = null;
     notifyListeners();
 
-    final channel = await _yt.getChannelInfo(url);
+    final result = await _yt.getChannelInfoResult(url);
+    final channel = result.channel;
     if (channel != null) {
       await _db.insertChannel(channel);
       // Also fetch and add channel videos
@@ -117,6 +130,7 @@ class AppProvider extends ChangeNotifier {
       return channel;
     }
 
+    _lastError = result.errorMessage;
     _isLoading = false;
     notifyListeners();
     return null;
