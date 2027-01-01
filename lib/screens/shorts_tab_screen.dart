@@ -7,16 +7,21 @@ import '../models/video_item.dart';
 import '../utils/constants.dart';
 
 class ShortsTabScreen extends StatefulWidget {
-  const ShortsTabScreen({super.key});
+  /// True only while the Shorts tab is the visible tab. Playback pauses
+  /// as soon as the parent/kid switches to another section.
+  final bool isActive;
+
+  const ShortsTabScreen({super.key, this.isActive = false});
 
   @override
   State<ShortsTabScreen> createState() => _ShortsTabScreenState();
 }
 
 class _ShortsTabScreenState extends State<ShortsTabScreen>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   late PageController _pageController;
   int _currentPage = 0;
+  bool _userPaused = false;
   final Map<int, YoutubePlayerController> _controllers = {};
 
   @override
@@ -26,6 +31,56 @@ class _ShortsTabScreenState extends State<ShortsTabScreen>
   void initState() {
     super.initState();
     _pageController = PageController();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didUpdateWidget(ShortsTabScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.isActive) {
+      _pauseAll();
+    } else if (!_userPaused) {
+      _controllers[_currentPage]?.play();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Never keep playing in the background / outside the app.
+    if (state != AppLifecycleState.resumed) {
+      _pauseAll();
+    }
+  }
+
+  void _pauseAll() {
+    for (final c in _controllers.values) {
+      c.pause();
+    }
+  }
+
+  void _togglePlayPause() {
+    final controller = _controllers[_currentPage];
+    if (controller == null) return;
+    setState(() {
+      if (controller.value.isPlaying) {
+        controller.pause();
+        _userPaused = true;
+      } else {
+        controller.play();
+        _userPaused = false;
+      }
+    });
+  }
+
+  /// Only the current Short and the next one keep a live player; every
+  /// other controller is disposed so opening/swiping stays fast.
+  void _pruneControllers() {
+    final keep = {_currentPage, _currentPage + 1};
+    for (final index in _controllers.keys.toList()) {
+      if (!keep.contains(index)) {
+        _controllers.remove(index)?.dispose();
+      }
+    }
   }
 
   YoutubePlayerController _getController(VideoItem video, int index) {
@@ -47,12 +102,19 @@ class _ShortsTabScreenState extends State<ShortsTabScreen>
 
   void _onPageChanged(int index) {
     _controllers[_currentPage]?.pause();
-    setState(() => _currentPage = index);
-    _controllers[index]?.play();
+    setState(() {
+      _currentPage = index;
+      _userPaused = false;
+    });
+    _pruneControllers();
+    if (widget.isActive) {
+      _controllers[index]?.play();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final c in _controllers.values) {
       c.dispose();
     }
@@ -99,10 +161,16 @@ class _ShortsTabScreenState extends State<ShortsTabScreen>
             itemCount: provider.shorts.length,
             itemBuilder: (context, index) {
               final video = provider.shorts[index];
+              // No live player at all while another tab is showing:
+              // nothing can keep playing in the background.
+              final hasPlayer = widget.isActive &&
+                  (index == _currentPage || index == _currentPage + 1);
               return _ShortsPage(
                 video: video,
-                controller: _getController(video, index),
-                isActive: index == _currentPage,
+                controller: hasPlayer ? _getController(video, index) : null,
+                isActive: index == _currentPage && widget.isActive,
+                showPausedIcon: index == _currentPage && _userPaused,
+                onTapToggle: _togglePlayPause,
               );
             },
           ),
@@ -114,22 +182,21 @@ class _ShortsTabScreenState extends State<ShortsTabScreen>
 
 class _ShortsPage extends StatelessWidget {
   final VideoItem video;
-  final YoutubePlayerController controller;
+  final YoutubePlayerController? controller;
   final bool isActive;
+  final bool showPausedIcon;
+  final VoidCallback onTapToggle;
 
   const _ShortsPage({
     required this.video,
     required this.controller,
     required this.isActive,
+    required this.showPausedIcon,
+    required this.onTapToggle,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (isActive) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        controller.play();
-      });
-    }
 
     return Stack(
       fit: StackFit.expand,
@@ -137,14 +204,37 @@ class _ShortsPage extends StatelessWidget {
         // Black background
         Container(color: Colors.black),
 
-        // Video player centered
+        // Video player centered (thumbnail until this page is current/next)
         Center(
           child: AspectRatio(
             aspectRatio: 9 / 16,
-            child: YoutubePlayer(
-              controller: controller,
-              showVideoProgressIndicator: false,
-            ),
+            child: controller != null
+                ? YoutubePlayer(
+                    controller: controller!,
+                    showVideoProgressIndicator: false,
+                  )
+                : CachedNetworkImage(
+                    imageUrl: video.thumbnailUrl,
+                    fit: BoxFit.cover,
+                    placeholder: (_, __) =>
+                        Container(color: Colors.black),
+                    errorWidget: (_, __, ___) =>
+                        Container(color: Colors.black),
+                  ),
+          ),
+        ),
+
+        // Tap anywhere to pause / resume
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTapToggle,
+            child: showPausedIcon
+                ? const Center(
+                    child: Icon(Icons.play_arrow,
+                        color: Colors.white70, size: 72),
+                  )
+                : const SizedBox.expand(),
           ),
         ),
 

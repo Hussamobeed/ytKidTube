@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/video_item.dart';
 import '../models/channel_item.dart';
 import '../services/database_service.dart';
+import '../services/sync_service.dart';
 import '../services/youtube_service.dart';
 
 class AppProvider extends ChangeNotifier {
@@ -96,6 +97,7 @@ class AppProvider extends ChangeNotifier {
     if (video != null) {
       final isBlocked = await _db.isChannelBlocked(video.channelId);
       if (!isBlocked) {
+        await _db.clearDeletions([video.youtubeVideoId], 'video');
         await _db.insertVideo(video);
         await loadAllData();
         return video;
@@ -112,7 +114,11 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> removeVideo(String id) async {
+    final video = _allVideos.where((v) => v.id == id).firstOrNull;
     await _db.deleteVideo(id);
+    if (video != null) {
+      await _db.recordDeletion(video.youtubeVideoId, 'video');
+    }
     await loadAllData();
   }
 
@@ -151,6 +157,7 @@ class AppProvider extends ChangeNotifier {
       return null;
     }
 
+    await _db.clearDeletions([channel.youtubeChannelId], 'channel');
     await _db.insertChannel(channel);
 
     final content = await _yt.fetchAllChannelContent(
@@ -173,6 +180,8 @@ class AppProvider extends ChangeNotifier {
     }
     _importStatus = 'Saving ${toAdd.length} videos…';
     notifyListeners();
+    await _db.clearDeletions(
+        toAdd.map((v) => v.youtubeVideoId), 'video');
     await _db.insertVideosBatch(toAdd);
 
     final addedVideos = toAdd.where((v) => !v.isShort).length;
@@ -219,8 +228,63 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> removeChannel(String id) async {
+    final channel =
+        [..._allowedChannels, ..._blockedChannels]
+            .where((c) => c.id == id)
+            .firstOrNull;
     await _db.deleteChannel(id);
+    if (channel != null) {
+      await _db.recordDeletion(channel.youtubeChannelId, 'channel');
+    }
     await loadAllData();
+  }
+
+  // LAN sync with the parent's other devices (same Wi-Fi)
+
+  Future<LibraryPayload> exportLibrary() async {
+    final videos = await _db.getAllVideos();
+    final channels = await _db.getAllChannels();
+    return LibraryPayload(
+      videos: videos.map((v) => v.toMap()).toList(),
+      channels: channels.map((c) => c.toMap()).toList(),
+      deletedVideoIds: (await _db.getDeletedIds('video')).toList(),
+      deletedChannelIds: (await _db.getDeletedIds('channel')).toList(),
+    );
+  }
+
+  /// Applies a merged library: inserts everything in it, deletes
+  /// tombstoned items, and remembers the tombstones. Returns a summary.
+  Future<String> importLibrary(LibraryPayload merged) async {
+    final beforeVideos = (await _db.getExistingVideoIds()).length;
+    final beforeChannels = (await _db.getAllChannels()).length;
+
+    for (final id in merged.deletedVideoIds) {
+      await _db.recordDeletion(id, 'video');
+      await _db.deleteVideoByYoutubeId(id);
+    }
+    for (final id in merged.deletedChannelIds) {
+      await _db.recordDeletion(id, 'channel');
+      await _db.deleteChannelByYoutubeId(id);
+    }
+    await _db.insertVideosBatch(
+        merged.videos.map(VideoItem.fromMap).toList());
+    for (final channel in merged.channels.map(ChannelItem.fromMap)) {
+      await _db.insertChannel(channel);
+    }
+    await loadAllData();
+
+    final videos = merged.videos.length;
+    final shorts =
+        merged.videos.where((v) => v['isShort'] == 1).length;
+    final addedVideos = videos - beforeVideos;
+    final addedChannels = merged.channels.length - beforeChannels;
+    final parts = <String>[
+      '$videos videos/shorts total ($shorts Shorts)',
+      '${merged.channels.length} channels',
+      if (addedVideos > 0) '+$addedVideos new here',
+      if (addedChannels > 0) '+$addedChannels channels new here',
+    ];
+    return parts.join(', ');
   }
 
   // Search (for parent mode - search YouTube to add content)

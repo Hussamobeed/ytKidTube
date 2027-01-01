@@ -7,6 +7,7 @@ import '../widgets/update_dialog.dart';
 import 'manage_videos_screen.dart';
 import 'manage_channels_screen.dart';
 import 'search_add_screen.dart';
+import 'sync_screen.dart';
 
 class ParentDashboardScreen extends StatelessWidget {
   const ParentDashboardScreen({super.key});
@@ -166,6 +167,17 @@ class ParentDashboardScreen extends StatelessWidget {
                     context,
                     MaterialPageRoute(
                         builder: (context) => const ManageChannelsScreen()),
+                  ),
+                ),
+                _buildActionTile(
+                  context,
+                  Icons.sync,
+                  'Sync with my devices',
+                  'Same Wi-Fi: merge library with your other devices',
+                  () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (context) => const SyncScreen()),
                   ),
                 ),
                 _buildActionTile(

@@ -169,7 +169,7 @@ class YouTubeService {
     });
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10)
-      ..userAgent = 'KidTube/1.2.0 (Android)';
+      ..userAgent = 'KidTube/1.3.0 (Android)';
     try {
       final request = await client.getUrl(uri).timeout(
             const Duration(seconds: 15),

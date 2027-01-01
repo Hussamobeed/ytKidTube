@@ -19,7 +19,8 @@ class DatabaseService {
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, filePath);
 
-    return await openDatabase(path, version: 1, onCreate: _createDB);
+    return await openDatabase(path,
+        version: 2, onCreate: _createDB, onUpgrade: _upgradeDB);
   }
 
   Future _createDB(Database db, int version) async {
@@ -52,12 +53,75 @@ class DatabaseService {
       )
     ''');
 
+    await _createDeletedTable(db);
+
     await db.execute('''
       CREATE TABLE settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       )
     ''');
+  }
+
+  Future<void> _createDeletedTable(Database db) async {
+    // Tombstones so LAN sync does not resurrect removed items.
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS deleted_items (
+        youtubeId TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        deletedAt TEXT NOT NULL,
+        PRIMARY KEY (youtubeId, kind)
+      )
+    ''');
+  }
+
+  Future _upgradeDB(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await _createDeletedTable(db);
+    }
+  }
+
+  // Tombstones (kind: 'video' or 'channel')
+  Future<void> recordDeletion(String youtubeId, String kind) async {
+    final db = await database;
+    await db.insert(
+        'deleted_items',
+        {
+          'youtubeId': youtubeId,
+          'kind': kind,
+          'deletedAt': DateTime.now().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> clearDeletions(Iterable<String> youtubeIds, String kind) async {
+    if (youtubeIds.isEmpty) return;
+    final db = await database;
+    final batch = db.batch();
+    for (final id in youtubeIds) {
+      batch.delete('deleted_items',
+          where: 'youtubeId = ? AND kind = ?', whereArgs: [id, kind]);
+    }
+    await batch.commit(noResult: true);
+  }
+
+  Future<Set<String>> getDeletedIds(String kind) async {
+    final db = await database;
+    final maps = await db.query('deleted_items',
+        columns: ['youtubeId'], where: 'kind = ?', whereArgs: [kind]);
+    return maps.map((m) => m['youtubeId'] as String).toSet();
+  }
+
+  Future<void> deleteVideoByYoutubeId(String youtubeVideoId) async {
+    final db = await database;
+    await db.delete('videos',
+        where: 'youtubeVideoId = ?', whereArgs: [youtubeVideoId]);
+  }
+
+  Future<void> deleteChannelByYoutubeId(String youtubeChannelId) async {
+    final db = await database;
+    await db.delete('channels',
+        where: 'youtubeChannelId = ?', whereArgs: [youtubeChannelId]);
   }
 
   // Video operations

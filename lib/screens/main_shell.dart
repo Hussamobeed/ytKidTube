@@ -26,13 +26,13 @@ class _MainShellState extends State<MainShell> {
     });
   }
 
-  final List<Widget> _screens = const [
-    HomeScreen(),
-    ShortsTabScreen(),
-    SizedBox(), // placeholder for + button
-    SubscriptionsScreen(),
-    LibraryScreen(),
-  ];
+  List<Widget> get _screens => [
+        const HomeScreen(),
+        ShortsTabScreen(isActive: _currentIndex == 1),
+        const SizedBox(), // placeholder for + button
+        const SubscriptionsScreen(),
+        const LibraryScreen(),
+      ];
 
   void _onTabTapped(int index) {
     if (index == 2) return; // + button does nothing for kids

@@ -18,9 +18,11 @@ class ShortsPlayerScreen extends StatefulWidget {
   State<ShortsPlayerScreen> createState() => _ShortsPlayerScreenState();
 }
 
-class _ShortsPlayerScreenState extends State<ShortsPlayerScreen> {
+class _ShortsPlayerScreenState extends State<ShortsPlayerScreen>
+    with WidgetsBindingObserver {
   late PageController _pageController;
   late int _currentIndex;
+  bool _userPaused = false;
   final Map<int, YoutubePlayerController> _controllers = {};
 
   @override
@@ -29,6 +31,30 @@ class _ShortsPlayerScreenState extends State<ShortsPlayerScreen> {
     _currentIndex = widget.initialIndex;
     _pageController = PageController(initialPage: widget.initialIndex);
     _initController(_currentIndex);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      for (final c in _controllers.values) {
+        c.pause();
+      }
+    }
+  }
+
+  void _togglePlayPause() {
+    final controller = _controllers[_currentIndex];
+    if (controller == null) return;
+    setState(() {
+      if (controller.value.isPlaying) {
+        controller.pause();
+        _userPaused = true;
+      } else {
+        controller.play();
+        _userPaused = false;
+      }
+    });
   }
 
   YoutubePlayerController _initController(int index) {
@@ -50,13 +76,23 @@ class _ShortsPlayerScreenState extends State<ShortsPlayerScreen> {
 
   void _onPageChanged(int index) {
     _controllers[_currentIndex]?.pause();
-    setState(() => _currentIndex = index);
+    setState(() {
+      _currentIndex = index;
+      _userPaused = false;
+    });
     _initController(index);
+    // Keep only current + next players alive.
+    for (final i in _controllers.keys.toList()) {
+      if (i != index && i != index + 1) {
+        _controllers.remove(i)?.dispose();
+      }
+    }
     _controllers[index]?.play();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final controller in _controllers.values) {
       controller.dispose();
     }
@@ -77,20 +113,45 @@ class _ShortsPlayerScreenState extends State<ShortsPlayerScreen> {
             itemCount: widget.shorts.length,
             itemBuilder: (context, index) {
               final video = widget.shorts[index];
-              final controller = _initController(index);
+              final hasPlayer =
+                  index == _currentIndex || index == _currentIndex + 1;
+              final controller =
+                  hasPlayer ? _initController(index) : null;
 
               return Stack(
                 fit: StackFit.expand,
                 children: [
                   Container(color: Colors.black),
-                  // Video player
+                  // Video player (thumbnail until current/next)
                   Center(
                     child: AspectRatio(
                       aspectRatio: 9 / 16,
-                      child: YoutubePlayer(
-                        controller: controller,
-                        showVideoProgressIndicator: false,
-                      ),
+                      child: controller != null
+                          ? YoutubePlayer(
+                              controller: controller,
+                              showVideoProgressIndicator: false,
+                            )
+                          : CachedNetworkImage(
+                              imageUrl: video.thumbnailUrl,
+                              fit: BoxFit.cover,
+                              placeholder: (_, __) =>
+                                  Container(color: Colors.black),
+                              errorWidget: (_, __, ___) =>
+                                  Container(color: Colors.black),
+                            ),
+                    ),
+                  ),
+                  // Tap anywhere to pause / resume
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _togglePlayPause,
+                      child: index == _currentIndex && _userPaused
+                          ? const Center(
+                              child: Icon(Icons.play_arrow,
+                                  color: Colors.white70, size: 72),
+                            )
+                          : const SizedBox.expand(),
                     ),
                   ),
                   // Right side actions
