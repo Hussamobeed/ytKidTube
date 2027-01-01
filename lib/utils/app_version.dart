@@ -2,7 +2,7 @@
 /// `--dart-define=APP_VERSION=<version>` (from the git tag).
 /// The default must match `version:` in pubspec.yaml.
 const String appVersion =
-    String.fromEnvironment('APP_VERSION', defaultValue: '1.1.0');
+    String.fromEnvironment('APP_VERSION', defaultValue: '1.2.0');
 
 /// Strips a leading `v`/`V` and any build metadata from a version string,
 /// e.g. `v1.2.0+3` -> `1.2.0`.

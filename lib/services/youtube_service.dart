@@ -36,6 +36,23 @@ class ChannelFetchResult {
   bool get isSuccess => channel != null;
 }
 
+/// Result of fetching a channel's whole catalogue: every regular video
+/// and every Short, split by kind, plus a plain-language [errorMessage]
+/// when fetching stopped early (the lists then hold what was collected).
+class ChannelContentResult {
+  final List<VideoItem> videos;
+  final List<VideoItem> shorts;
+  final String? errorMessage;
+
+  const ChannelContentResult({
+    required this.videos,
+    required this.shorts,
+    this.errorMessage,
+  });
+
+  int get total => videos.length + shorts.length;
+}
+
 const String _networkErrorMessage =
     'Could not reach YouTube. Check your internet connection — '
     'in mainland China YouTube only works with a VPN turned on.';
@@ -152,7 +169,7 @@ class YouTubeService {
     });
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10)
-      ..userAgent = 'KidTube/1.1.0 (Android)';
+      ..userAgent = 'KidTube/1.2.0 (Android)';
     try {
       final request = await client.getUrl(uri).timeout(
             const Duration(seconds: 15),
@@ -322,6 +339,104 @@ class YouTubeService {
       // Return whatever was collected before the failure.
       return videos;
     }
+  }
+
+
+  VideoItem _toVideoItem(Video video, {required bool isShort}) {
+    return VideoItem(
+      id: _uuid.v4(),
+      youtubeVideoId: video.id.value,
+      title: video.title,
+      channelName: video.author,
+      channelId: video.channelId.value,
+      thumbnailUrl: video.thumbnails.highResUrl,
+      duration: _formatDuration(video.duration),
+      viewCount: _formatViewCount(video.engagement.viewCount),
+      publishedAt: video.uploadDate ?? DateTime.now(),
+      isShort: isShort,
+    );
+  }
+
+  /// Fetches EVERY regular video and EVERY Short of a channel, paging
+  /// through the channel's Videos and Shorts tabs separately so Shorts
+  /// are classified by YouTube itself (not by duration). [onProgress]
+  /// reports a human-readable status as pages arrive. On failure the
+  /// result holds whatever was collected plus an [errorMessage].
+  Future<ChannelContentResult> fetchAllChannelContent(
+    String youtubeChannelId, {
+    void Function(String status)? onProgress,
+  }) async {
+    final videos = <VideoItem>[];
+    final shorts = <VideoItem>[];
+    final seen = <String>{};
+    String? error;
+
+    Future<void> fetchTab(VideoType type, List<VideoItem> into) async {
+      final label = type == VideoType.shorts ? 'Shorts' : 'videos';
+      var page = await yt.channels
+          .getUploadsFromPage(youtubeChannelId, videoType: type)
+          .timeout(const Duration(seconds: 30));
+      while (true) {
+        for (final video in page) {
+          if (seen.add(video.id.value)) {
+            into.add(_toVideoItem(video, isShort: type == VideoType.shorts));
+          }
+        }
+        onProgress?.call(
+            'Fetched ${videos.length} videos and ${shorts.length} Shorts…');
+        developer.log(
+            'Channel $label so far: ${into.length} (total ${videos.length + shorts.length})');
+        final next =
+            await page.nextPage().timeout(const Duration(seconds: 30));
+        if (next == null || next.isEmpty) break;
+        page = next;
+      }
+    }
+
+    try {
+      onProgress?.call('Fetching all videos…');
+      await fetchTab(VideoType.normal, videos);
+    } catch (e, stackTrace) {
+      developer.log('Fetching channel videos tab failed: $e',
+          error: e, stackTrace: stackTrace);
+      // Fallback: the uploads playlist (videos + Shorts mixed).
+      try {
+        onProgress?.call('Fetching uploads…');
+        await for (final video in yt.channels.getUploads(youtubeChannelId)) {
+          if (!seen.add(video.id.value)) continue;
+          final isShort =
+              video.duration != null && video.duration!.inSeconds <= 60;
+          (isShort ? shorts : videos).add(_toVideoItem(video, isShort: isShort));
+          if ((videos.length + shorts.length) % 50 == 0) {
+            onProgress?.call(
+                'Fetched ${videos.length} videos and ${shorts.length} Shorts…');
+          }
+        }
+      } catch (e2) {
+        developer.log('Uploads fallback also failed: $e2');
+        error = _networkErrorMessage;
+      }
+    }
+
+    if (error == null) {
+      try {
+        onProgress?.call('Fetching all Shorts…');
+        await fetchTab(VideoType.shorts, shorts);
+      } catch (e, stackTrace) {
+        developer.log('Fetching channel Shorts tab failed: $e',
+            error: e, stackTrace: stackTrace);
+        // A channel with no Shorts tab errors here; only report it when
+        // nothing at all was collected.
+        if (videos.isEmpty && shorts.isEmpty) {
+          error = _networkErrorMessage;
+        }
+      }
+    }
+
+    developer.log(
+        'Channel content: ${videos.length} videos, ${shorts.length} Shorts, error: $error');
+    return ChannelContentResult(
+        videos: videos, shorts: shorts, errorMessage: error);
   }
 
   Future<ChannelFetchResult> getChannelInfoResult(String channelUrl) async {

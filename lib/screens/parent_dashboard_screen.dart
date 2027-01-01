@@ -80,6 +80,34 @@ class ParentDashboardScreen extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (provider.importStatus != null) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.ytDarkSurface,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: AppColors.ytRed),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            provider.importStatus!,
+                            style: const TextStyle(
+                                color: AppColors.white, fontSize: 13),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 24),
 
                 // Quick actions
@@ -115,7 +143,7 @@ class ParentDashboardScreen extends StatelessWidget {
                   context,
                   Icons.playlist_add,
                   'Add Channel',
-                  'Add all videos from a YouTube channel',
+                  'Add ALL videos and Shorts from a YouTube channel',
                   () => _showAddChannelDialog(context),
                 ),
                 _buildActionTile(
@@ -291,7 +319,9 @@ class ParentDashboardScreen extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'Paste a YouTube channel URL:',
+              'Paste a YouTube channel URL. All of its videos and '
+              'Shorts will be added; you can remove any of them later '
+              'from Manage Videos. Big channels can take a few minutes:', 
               style: TextStyle(color: AppColors.ytGrey),
             ),
             const SizedBox(height: 12),
@@ -327,12 +357,13 @@ class ParentDashboardScreen extends StatelessWidget {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(channel != null
-                        ? 'Channel added: ${channel.name}'
+                        ? provider.lastImportSummary ??
+                            'Channel added: ${channel.name}'
                         : provider.lastError ??
                             'Failed to add channel. Check URL.'),
                     backgroundColor:
                         channel != null ? Colors.green : AppColors.ytRed,
-                    duration: Duration(seconds: channel != null ? 4 : 8),
+                    duration: Duration(seconds: channel != null ? 6 : 8),
                   ),
                 );
               }

@@ -14,6 +14,8 @@ class AppProvider extends ChangeNotifier {
   List<ChannelItem> _allowedChannels = [];
   List<ChannelItem> _blockedChannels = [];
   bool _isLoading = false;
+  String? _importStatus;
+  String? _lastImportSummary;
   bool _isParentMode = false;
   String? _lastError;
   String _parentPin = '1234';
@@ -29,6 +31,12 @@ class AppProvider extends ChangeNotifier {
   /// Plain-language reason the last add-video/add-channel attempt failed,
   /// or null when it succeeded. Shown in the parent dashboard snackbar.
   String? get lastError => _lastError;
+
+  /// Live status while a channel's whole catalogue is being imported.
+  String? get importStatus => _importStatus;
+
+  /// Summary of the last channel import, for the dashboard snackbar.
+  String? get lastImportSummary => _lastImportSummary;
   String get parentPin => _parentPin;
 
   Future<void> init() async {
@@ -109,31 +117,77 @@ class AppProvider extends ChangeNotifier {
   }
 
   // Channel management
+
+  /// Adds a channel and imports ALL of its regular videos and Shorts.
+  /// Re-adding a channel that is already in the library syncs it: only
+  /// videos not already present are inserted, so nothing is duplicated
+  /// and videos the parent removed stay removed only until the next
+  /// re-add. Any imported video can be removed individually from
+  /// Manage Videos.
   Future<ChannelItem?> addChannelByUrl(String url) async {
     _isLoading = true;
     _lastError = null;
+    _lastImportSummary = null;
+    _importStatus = 'Loading channel…';
     notifyListeners();
 
     final result = await _yt.getChannelInfoResult(url);
     final channel = result.channel;
-    if (channel != null) {
-      await _db.insertChannel(channel);
-      // Also fetch and add channel videos
-      final videos = await _yt.getChannelVideos(url, limit: 30);
-      for (final video in videos) {
-        final isBlocked = await _db.isChannelBlocked(video.channelId);
-        if (!isBlocked) {
-          await _db.insertVideo(video);
-        }
-      }
-      await loadAllData();
-      return channel;
+    if (channel == null) {
+      _lastError = result.errorMessage;
+      _importStatus = null;
+      _isLoading = false;
+      notifyListeners();
+      return null;
     }
 
-    _lastError = result.errorMessage;
-    _isLoading = false;
+    if (await _db.isChannelBlocked(channel.youtubeChannelId)) {
+      _lastError =
+          'This channel (${channel.name}) is blocked. Unblock it in '
+          'Manage Channels first.';
+      _importStatus = null;
+      _isLoading = false;
+      notifyListeners();
+      return null;
+    }
+
+    await _db.insertChannel(channel);
+
+    final content = await _yt.fetchAllChannelContent(
+      channel.youtubeChannelId,
+      onProgress: (status) {
+        _importStatus = status;
+        notifyListeners();
+      },
+    );
+
+    final existing = await _db.getExistingVideoIds();
+    final toAdd = <VideoItem>[];
+    var skipped = 0;
+    for (final video in [...content.videos, ...content.shorts]) {
+      if (existing.contains(video.youtubeVideoId)) {
+        skipped++;
+      } else {
+        toAdd.add(video);
+      }
+    }
+    _importStatus = 'Saving ${toAdd.length} videos…';
     notifyListeners();
-    return null;
+    await _db.insertVideosBatch(toAdd);
+
+    final addedVideos = toAdd.where((v) => !v.isShort).length;
+    final addedShorts = toAdd.where((v) => v.isShort).length;
+    _lastImportSummary = 'Channel added: ${channel.name} — '
+        '$addedVideos videos + $addedShorts Shorts'
+        '${skipped > 0 ? ' ($skipped already in library)' : ''}';
+    if (content.errorMessage != null) {
+      _lastImportSummary =
+          '$_lastImportSummary. Import stopped early: ${content.errorMessage}';
+    }
+
+    _importStatus = null;
+    await loadAllData();
+    return channel;
   }
 
   Future<void> blockChannel(ChannelItem channel) async {

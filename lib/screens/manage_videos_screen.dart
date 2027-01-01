@@ -1,11 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../models/video_item.dart';
 import '../providers/app_provider.dart';
 import '../utils/constants.dart';
 
-class ManageVideosScreen extends StatelessWidget {
+/// Every approved video and Short, with search and a Videos/Shorts
+/// filter so a parent can find and remove any single item even after
+/// importing a whole channel. Swipe left or tap the trash icon.
+class ManageVideosScreen extends StatefulWidget {
   const ManageVideosScreen({super.key});
+
+  @override
+  State<ManageVideosScreen> createState() => _ManageVideosScreenState();
+}
+
+class _ManageVideosScreenState extends State<ManageVideosScreen> {
+  String _query = '';
+  int _filter = 0; // 0 = all, 1 = videos, 2 = shorts
 
   @override
   Widget build(BuildContext context) {
@@ -22,20 +34,88 @@ class ManageVideosScreen extends StatelessWidget {
       ),
       body: Consumer<AppProvider>(
         builder: (context, provider, child) {
-          if (provider.allVideos.isEmpty) {
-            return const Center(
-              child: Text(
-                'No videos added yet',
-                style: TextStyle(color: AppColors.ytGrey, fontSize: 16),
-              ),
-            );
-          }
+          final query = _query.trim().toLowerCase();
+          final videos = provider.allVideos.where((video) {
+            if (_filter == 1 && video.isShort) return false;
+            if (_filter == 2 && !video.isShort) return false;
+            if (query.isEmpty) return true;
+            return video.title.toLowerCase().contains(query) ||
+                video.channelName.toLowerCase().contains(query);
+          }).toList();
 
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: TextField(
+                  onChanged: (value) => setState(() => _query = value),
+                  style: const TextStyle(color: AppColors.white),
+                  decoration: InputDecoration(
+                    hintText: 'Search title or channel…',
+                    hintStyle: const TextStyle(color: AppColors.ytGrey),
+                    prefixIcon:
+                        const Icon(Icons.search, color: AppColors.ytGrey),
+                    filled: true,
+                    fillColor: AppColors.ytDarkSurface,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    _filterChip('All (${provider.allVideos.length})', 0),
+                    const SizedBox(width: 8),
+                    _filterChip('Videos (${provider.regularVideos.length})', 1),
+                    const SizedBox(width: 8),
+                    _filterChip('Shorts (${provider.shorts.length})', 2),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: videos.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'No videos match',
+                          style:
+                              TextStyle(color: AppColors.ytGrey, fontSize: 16),
+                        ),
+                      )
+                    : _buildList(provider, videos),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _filterChip(String label, int value) {
+    final selected = _filter == value;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => setState(() => _filter = value),
+      backgroundColor: AppColors.ytDarkSurface,
+      selectedColor: AppColors.ytRed,
+      labelStyle: TextStyle(
+          color: selected ? Colors.white : AppColors.ytGrey, fontSize: 12),
+      side: BorderSide.none,
+      showCheckmark: false,
+    );
+  }
+
+  Widget _buildList(AppProvider provider, List<VideoItem> videos) {
           return ListView.builder(
             padding: const EdgeInsets.all(8),
-            itemCount: provider.allVideos.length,
+            itemCount: videos.length,
             itemBuilder: (context, index) {
-              final video = provider.allVideos[index];
+              final video = videos[index];
               return Dismissible(
                 key: Key(video.id),
                 direction: DismissDirection.endToStart,
@@ -141,8 +221,5 @@ class ManageVideosScreen extends StatelessWidget {
               );
             },
           );
-        },
-      ),
-    );
   }
 }

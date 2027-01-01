@@ -67,6 +67,26 @@ class DatabaseService {
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  /// Inserts many videos in one transaction (channel imports can be
+  /// thousands of rows).
+  Future<void> insertVideosBatch(List<VideoItem> videos) async {
+    if (videos.isEmpty) return;
+    final db = await database;
+    final batch = db.batch();
+    for (final video in videos) {
+      batch.insert('videos', video.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// YouTube IDs already in the library, for de-duplicating imports.
+  Future<Set<String>> getExistingVideoIds() async {
+    final db = await database;
+    final maps = await db.query('videos', columns: ['youtubeVideoId']);
+    return maps.map((m) => m['youtubeVideoId'] as String).toSet();
+  }
+
   Future<void> deleteVideo(String id) async {
     final db = await database;
     await db.delete('videos', where: 'id = ?', whereArgs: [id]);
