@@ -5,6 +5,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import '../providers/app_provider.dart';
 import '../models/video_item.dart';
 import '../utils/constants.dart';
+import '../utils/player_quality.dart';
 
 class ShortsTabScreen extends StatefulWidget {
   /// True only while the Shorts tab is the visible tab. Playback pauses
@@ -171,6 +172,7 @@ class _ShortsTabScreenState extends State<ShortsTabScreen>
                 isActive: index == _currentPage && widget.isActive,
                 showPausedIcon: index == _currentPage && _userPaused,
                 onTapToggle: _togglePlayPause,
+                qualityCap: provider.videoQuality,
               );
             },
           ),
@@ -186,6 +188,7 @@ class _ShortsPage extends StatelessWidget {
   final bool isActive;
   final bool showPausedIcon;
   final VoidCallback onTapToggle;
+  final String qualityCap;
 
   const _ShortsPage({
     required this.video,
@@ -193,6 +196,7 @@ class _ShortsPage extends StatelessWidget {
     required this.isActive,
     required this.showPausedIcon,
     required this.onTapToggle,
+    required this.qualityCap,
   });
 
   @override
@@ -212,6 +216,8 @@ class _ShortsPage extends StatelessWidget {
                 ? YoutubePlayer(
                     controller: controller!,
                     showVideoProgressIndicator: false,
+                    onReady: () =>
+                        applyQualityCap(controller!, qualityCap),
                   )
                 : CachedNetworkImage(
                     imageUrl: video.thumbnailUrl,

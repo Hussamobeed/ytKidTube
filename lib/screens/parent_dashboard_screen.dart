@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/app_provider.dart';
 import '../utils/app_version.dart';
 import '../utils/constants.dart';
+import '../utils/player_quality.dart';
 import '../widgets/update_dialog.dart';
 import 'manage_videos_screen.dart';
 import 'manage_channels_screen.dart';
@@ -168,6 +169,13 @@ class ParentDashboardScreen extends StatelessWidget {
                     MaterialPageRoute(
                         builder: (context) => const ManageChannelsScreen()),
                   ),
+                ),
+                _buildActionTile(
+                  context,
+                  Icons.high_quality_outlined,
+                  'Video quality',
+                  'Max quality: ${qualityOptions[provider.videoQuality] ?? provider.videoQuality} — lower is smoother on slow connections',
+                  () => _showQualityDialog(context),
                 ),
                 _buildActionTile(
                   context,
@@ -384,6 +392,43 @@ class ParentDashboardScreen extends StatelessWidget {
             child: const Text('Add', style: TextStyle(color: AppColors.white)),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showQualityDialog(BuildContext context) {
+    final provider = Provider.of<AppProvider>(context, listen: false);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.ytDarkSurface,
+        title: const Text('Video quality',
+            style: TextStyle(color: AppColors.white)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'If videos crawl or stutter while audio is fine, choose a '
+              'lower max quality. Applies to videos and Shorts.',
+              style: TextStyle(color: AppColors.ytGrey, fontSize: 13),
+            ),
+            const SizedBox(height: 8),
+            for (final entry in qualityOptions.entries)
+              RadioListTile<String>(
+                contentPadding: EdgeInsets.zero,
+                title: Text(entry.value,
+                    style: const TextStyle(color: AppColors.white)),
+                value: entry.key,
+                groupValue: provider.videoQuality,
+                activeColor: AppColors.ytRed,
+                onChanged: (value) {
+                  if (value != null) provider.setVideoQuality(value);
+                  Navigator.pop(ctx);
+                },
+              ),
+          ],
+        ),
       ),
     );
   }

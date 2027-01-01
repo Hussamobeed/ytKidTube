@@ -20,6 +20,7 @@ class AppProvider extends ChangeNotifier {
   bool _isParentMode = false;
   String? _lastError;
   String _parentPin = '1234';
+  String _videoQuality = 'large'; // 480p cap; see player_quality.dart
 
   List<VideoItem> get allVideos => _allVideos;
   List<VideoItem> get regularVideos => _regularVideos;
@@ -40,9 +41,20 @@ class AppProvider extends ChangeNotifier {
   String? get lastImportSummary => _lastImportSummary;
   String get parentPin => _parentPin;
 
+  /// Parent-chosen playback quality cap ('medium'/'large'/'hd720'/'default').
+  String get videoQuality => _videoQuality;
+
+  Future<void> setVideoQuality(String quality) async {
+    _videoQuality = quality;
+    await _db.setSetting('video_quality', quality);
+    notifyListeners();
+  }
+
   Future<void> init() async {
     final savedPin = await _db.getSetting('parent_pin');
     if (savedPin != null) _parentPin = savedPin;
+    final savedQuality = await _db.getSetting('video_quality');
+    if (savedQuality != null) _videoQuality = savedQuality;
     await loadAllData();
   }
 

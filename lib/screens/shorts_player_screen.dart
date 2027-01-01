@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../models/video_item.dart';
+import '../providers/app_provider.dart';
 import '../utils/constants.dart';
+import '../utils/player_quality.dart';
 
 class ShortsPlayerScreen extends StatefulWidget {
   final List<VideoItem> shorts;
@@ -130,6 +133,11 @@ class _ShortsPlayerScreenState extends State<ShortsPlayerScreen>
                           ? YoutubePlayer(
                               controller: controller,
                               showVideoProgressIndicator: false,
+                              onReady: () => applyQualityCap(
+                                  controller,
+                                  Provider.of<AppProvider>(context,
+                                          listen: false)
+                                      .videoQuality),
                             )
                           : CachedNetworkImage(
                               imageUrl: video.thumbnailUrl,

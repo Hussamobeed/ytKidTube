@@ -6,6 +6,7 @@ import 'package:timeago/timeago.dart' as timeago;
 import '../models/video_item.dart';
 import '../providers/app_provider.dart';
 import '../utils/constants.dart';
+import '../utils/player_quality.dart';
 import '../widgets/video_card.dart';
 
 class VideoPlayerScreen extends StatefulWidget {
@@ -22,6 +23,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   late YoutubePlayerController _controller;
   bool _titleExpanded = false;
 
+  /// True from the moment the parent/kid taps fullscreen until they
+  /// exit it while actually in landscape. The player library reports
+  /// spurious "exit fullscreen" metric events during the rotation;
+  /// acting on those forced portrait and cancelled fullscreen.
+  bool _fullscreenRequested = false;
+  String _qualityCap = 'large';
+
   @override
   void initState() {
     super.initState();
@@ -37,9 +45,40 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         forceHD: false,
       ),
     );
+    _controller.addListener(_onPlayerValueChanged);
   }
 
-  @override
+  void _onPlayerValueChanged() {
+    final value = _controller.value;
+    if (value.isFullScreen && !_fullscreenRequested) {
+      _fullscreenRequested = true;
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else if (!value.isFullScreen && _fullscreenRequested) {
+      final size = MediaQuery.maybeSizeOf(context);
+      final inLandscape = size != null && size.width > size.height;
+      if (inLandscape) {
+        // Real exit: tapped fullscreen-off while in landscape.
+        _fullscreenRequested = false;
+        SystemChrome.setPreferredOrientations(
+            [DeviceOrientation.portraitUp]);
+        SystemChrome.restoreSystemUIOverlays();
+      } else {
+        // Spurious exit event mid-rotation: stay in landscape.
+        SystemChrome.setPreferredOrientations([
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
+      }
+    }
+    if (qualityExceedsCap(value.playbackQuality, _qualityCap)) {
+      applyQualityCap(_controller, _qualityCap);
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
@@ -50,19 +89,30 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _controller.removeListener(_onPlayerValueChanged);
     _controller.dispose();
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    SystemChrome.restoreSystemUIOverlays();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    _qualityCap =
+        Provider.of<AppProvider>(context, listen: false).videoQuality;
     return YoutubePlayerBuilder(
-      onExitFullScreen: () {
-        SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+      onEnterFullScreen: () {
+        SystemChrome.setPreferredOrientations([
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
       },
+      // No onExitFullScreen portrait forcing here: the library fires it
+      // on spurious portrait metric events during rotation, which used
+      // to cancel fullscreen. _onPlayerValueChanged handles exit.
       player: YoutubePlayer(
         controller: _controller,
+        onReady: () => applyQualityCap(_controller, _qualityCap),
         showVideoProgressIndicator: true,
         progressIndicatorColor: AppColors.ytRed,
         progressColors: const ProgressBarColors(
